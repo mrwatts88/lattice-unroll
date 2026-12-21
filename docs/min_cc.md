@@ -14,6 +14,10 @@ uv run lattice-unroll stores/PHerc0483B axis.json 9400 9560 out2 --from-wind out
     --row-step 20 --col-step 20 --max-spread 8 --min-cc-points 500 --fill-max-step 40
 ```
 
+**In short:** on nine bands of three scrolls, covered withheld tracks that are not on one surface fall by 24 to 46 % against
+`--max-spread 5`, at about the same surface coverage or a little more. Filtering harder with `--max-spread 3` lowers that error less
+and loses surface. Letters already published are neither gained nor lost.
+
 ## The problem
 
 The solver gives every trace a winding from two kinds of votes: crossings ("same sheet") and rays going outward
@@ -88,8 +92,52 @@ the crushed scroll. On the clean PHerc. 0175A there is little to remove and the 
 
 ![PHerc0343 at z 10796: before, filter harder, after](min_cc_0343_z10796.png)
 
+## Check on unseen data: PHerc. 0343, z 10100 to 10840
+
+These five bands hold the centres of all 18 published letters. The settings and the pass rule were written down before the
+data was fetched: at least as many letters within 3 voxels as before, more withheld points on a surface, fewer covered
+tracks off one surface, on the mean of the five bands. **It did not pass**, because of the letters.
+
+| Band | Setting | Withheld points on a surface | Withheld tracks on exactly one surface | Covered tracks not on one surface |
+|---|---|---|---|---|
+| z 10100 to 10260 | before | 64.8 % | 27.6 % | 8.0 % |
+|  | filter harder | 58.5 % | 23.7 % | 6.5 % |
+|  | **after** | 64.0 % | 25.4 % | 4.6 % |
+| z 10240 to 10400 | before | 67.1 % | 30.2 % | 7.8 % |
+|  | filter harder | 61.2 % | 26.1 % | 6.4 % |
+|  | **after** | 66.5 % | 27.9 % | 4.2 % |
+| z 10380 to 10540 | before | 66.8 % | 30.4 % | 7.4 % |
+|  | filter harder | 59.0 % | 25.0 % | 6.3 % |
+|  | **after** | 66.9 % | 29.1 % | 5.0 % |
+| z 10520 to 10680 | before | 71.8 % | 36.1 % | 6.5 % |
+|  | filter harder | 59.3 % | 28.8 % | 5.3 % |
+|  | **after** | 71.6 % | 34.2 % | 3.6 % |
+| z 10660 to 10840 (partly seen before) | before | 65.2 % | 33.9 % | 6.4 % |
+|  | filter harder | 53.8 % | 27.1 % | 5.3 % |
+|  | **after** | 68.6 % | 34.6 % | 4.1 % |
+| mean of the four unseen bands | before | 67.6 % | 31.1 % | 7.4 % |
+|  | filter harder | 59.5 % | 25.9 % | 6.1 % |
+|  | **after** | 67.2 % | 29.1 % | 4.4 % |
+
+- **Error**: clearly lower on every band. This is the part of the result that carries over.
+- **Coverage**: about the same, not higher, on the four bands never used before. The gain in the first table does not
+  carry over to them, and fewer tracks lie on exactly one surface. Filtering harder is worse than the new
+  setting on all three columns.
+- **Letters**: 13 of 18 within 3 voxels before, 11 after. Both letters that crossed the limit stay on the same winding
+  with whole surface around them (3.2 and 3.1 voxels). A check made afterwards: changing only the column step of the
+  output grid, between 19.4 and 20.4 voxels, moves the count between 13 and 15 before and between 11 and 15
+  after. Over six such grids the totals are 83 and 83. So the letters show no measurable difference, for better or worse.
+
+One whole winding through that range, about 46 by 6 mm, on the sheet of the published letters: CT at 17.28 um, mean of 7 voxels across the
+sheet, the same solve and the same rendering above and below. Dark blue is no surface. The fibres run on across the
+winding in both. The new setting closes part of the crack at the left and leaves more of the crushed stretch at the upper
+right open: 89.7 % of the winding covered before, 87.8 % after.
+
+![One winding of PHerc. 0343 with papyrus fibres, before above and after below](min_cc_papyrus_0343.png)
+
 ## Limits
 
+- The five bands were solved one by one, 160 to 180 slices each, for lack of memory. This is not a test of one long band.
 - On the crushed PHerc. 0483B z 9400 to 9560 band the setting is stricter, not better everywhere: fewer tracks lie on
   exactly one surface than before (16.0 % against 17.6 %). Tracks longer than 1,000 voxels gain (20.9 % against 18.7 %).
   On the clean PHerc. 0175A that share does not move (48.1 % against 48.2 %).
@@ -102,9 +150,10 @@ the crushed scroll. On the clean PHerc. 0175A there is little to remove and the 
   chord columns count, so for this option the withheld tracks are the fairer judge.
 - It removes unsupported pieces. It does not repair a well-supported sheet that took the wrong winding, and some jumps
   remain near the cores.
-- Tested on 160-slice bands with a constant axis, not on a 1,800-slice band. PHerc. 0483B z 9900 to 10060 was used while
+- The four bands of the first table use a constant axis. PHerc. 0483B z 9900 to 10060 was used while
   developing. The other bands were scored more than once, so they are not a fresh blind test.
-- The withheld tracks come from the same tracer as the input. They show consistency, not truth. No ink was read here.
+- The withheld tracks come from the same tracer as the input. They show consistency, not truth. No ink
+  model was run here.
 
 ## Compatibility
 
