@@ -111,8 +111,11 @@ def load_band(store, z0, z1, hold_mod, hold_rem, min_points, cache):
     return zyx, atom, f3, track_of_atom
 
 
-def fill_rows(X, max_gap):
-    """close nan gaps of at most max_gap nodes along each row by linear interpolation (all 3 coordinates)"""
+def fill_rows(X, max_gap, max_step=0.0):
+    """close nan gaps of at most max_gap nodes along each row by linear interpolation (all 3 coordinates)
+
+    With max_step > 0 a gap stays open when bridging it needs more than max_step voxels per node: its two ends then
+    lie on different sheets, and the straight piece between them would cut across everything in between."""
     out = X.copy()
     ok = np.isfinite(X[..., 0])
     for r in range(X.shape[0]):
@@ -121,7 +124,7 @@ def fill_rows(X, max_gap):
             continue
         for gi in np.nonzero(np.diff(v) > 1)[0]:
             a, b = v[gi], v[gi + 1]
-            if b - a - 1 <= max_gap:
+            if b - a - 1 <= max_gap and (max_step <= 0 or np.linalg.norm(X[r, b] - X[r, a]) <= max_step * (b - a)):
                 f = (np.arange(a + 1, b) - a) / (b - a)
                 out[r, a + 1:b] = X[r, a][None] * (1 - f)[:, None] + X[r, b][None] * f[:, None]
     return out
@@ -334,8 +337,8 @@ def export(args, zyx, th, rho, wind, okp, sense, shift, t0, atom=None, ci=None, 
         if np.isfinite(Y[..., 0]).mean() < args.min_cover:
             continue
         if args.fill > 0:
-            Y = fill_rows(Y, args.fill)
-            Y = np.swapaxes(fill_rows(np.swapaxes(Y, 0, 1), args.fill), 0, 1)
+            Y = fill_rows(Y, args.fill, args.fill_max_step)
+            Y = np.swapaxes(fill_rows(np.swapaxes(Y, 0, 1), args.fill, args.fill_max_step), 0, 1)
         v = np.isfinite(Y[..., 0])
         if args.only and (wn + shift) not in args.only:
             continue
@@ -423,6 +426,7 @@ def main(argv=None):
     ap.add_argument("--col-step", type=float, default=20.0)
     ap.add_argument("--min-cover", type=float, default=0.1)
     ap.add_argument("--fill", type=int, default=2, help="close holes up to this many nodes in the output surfaces")
+    ap.add_argument("--fill-max-step", type=float, default=0.0, help="with --fill: leave a hole open when bridging it needs more than this many voxels per node (0 = no limit; 40, twice the grid step, is the tested value)")
     ap.add_argument("--max-spread", type=float, default=0.0, help="take out cells whose points lie more than this many voxels (rms) off a flat piece fitted through them (0 = keep all)")
     ap.add_argument("--min-cell-points", type=int, default=4, help="with --max-spread: cells with fewer points are taken out")
     ap.add_argument("--min-cc-points", type=int, default=0, help="drop same-winding crossing-connected components with fewer points before export (0 = disabled; 500 is the tested value)")

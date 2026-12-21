@@ -95,6 +95,13 @@ def test_from_wind_uses_the_saved_cuts():
     assert (cut[..., 0] > 0).all() and (old[..., 0] < 0).any()
 
 
+def test_fill_does_not_bridge_two_sheets():
+    row = np.array([[0, 0, 0], [20, 0, 0], [np.nan] * 3, [60, 0, 0], [np.nan] * 3, [100, 200, 0]], float)[None]
+    out = lattice.fill_rows(row, 2, 40.0)[0]
+    assert np.allclose(out[2], [40, 0, 0]) and np.isnan(out[4]).all()        # same sheet: closed, another sheet: left open
+    assert np.isfinite(lattice.fill_rows(row, 2)).all()                      # no limit: as before
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

@@ -1,17 +1,17 @@
-# Support filter: `--min-cc-points`
+# Support filter: `--min-cc-points` and `--fill-max-step`
 
-An option for `lattice-unroll` that removes pieces of trace sitting on a winding without any lattice support for
-being there. It runs after the solve, needs no GPU, no new dependency and no extra data, and adds a few seconds.
+Two options for `lattice-unroll`. The first removes pieces of trace sitting on a winding without any lattice support
+for being there. The second stops the hole filling from drawing a straight piece between two different sheets. They run after the solve, need no GPU, no new dependency and no extra data, and add a few seconds.
 
 ```bash
 # instead of --max-spread 5 on a crushed scroll
 uv run lattice-unroll stores/PHerc0483B axis.json 9400 9560 out \
     --w-cross 8 --w-near 4 --split-rounds 2 --tail-rel 0.0005 --row-step 20 --col-step 20 \
-    --max-spread 8 --min-cc-points 500
+    --max-spread 8 --min-cc-points 500 --fill-max-step 40
 
 # or on a finished run, without solving again (add the same --cache FILE to both runs)
 uv run lattice-unroll stores/PHerc0483B axis.json 9400 9560 out2 --from-wind out/wind.npz \
-    --row-step 20 --col-step 20 --max-spread 8 --min-cc-points 500
+    --row-step 20 --col-step 20 --max-spread 8 --min-cc-points 500 --fill-max-step 40
 ```
 
 ## The problem
@@ -28,34 +28,43 @@ graph, and drops components with fewer than `--min-cc-points` points before the 
 woven patch of thousands of points. A stray belongs to a component far smaller than that. With the strays gone the cells they spoiled
 are clean, so `--max-spread` can be relaxed from 5 to 8.
 
+`--fill` closes holes of up to 2 nodes by a straight line. Where the two ends of a hole lie on different sheets that
+line cuts across everything between them. `--fill-max-step 40` leaves such a hole open: 40 voxels per node is twice the
+grid step.
+
 `--min-cc-traces 2` is a milder variant that only asks for one crossing. The winding numbers themselves are not changed.
 
 ## Results
 
 Four bands of 160 slices on three scrolls, same solve, same scripts. "Before" is `--max-spread 5`, the README setting
 for crushed scrolls. "Filter harder" is `--max-spread 3`, the obvious alternative without this option. "After" is
-`--max-spread 8 --min-cc-points 500`.
+`--max-spread 8 --min-cc-points 500 --fill-max-step 40`, and the row above it leaves out the fill limit.
 
-| Band | Setting | Surface nodes | Withheld points on a surface | Withheld tracks on exactly one surface | Covered tracks not on one surface | Jumps | Loose islets |
-|---|---|---|---|---|---|---|---|
-| PHerc. 0483B z 9900 to 10060 (crushed, used for development) | before | 187,591 | 50.1 % | 18.6 % | 5.8 % | 11.1 % | 1,301 |
-|  | filter harder | 103,711 | 28.5 % | 9.4 % | 4.4 % | 9.2 % | 1,030 |
-|  | **after** | 205,751 | 58.9 % | 22.1 % | 4.5 % | 10.1 % | 55 |
-| PHerc. 0483B z 9400 to 9560 (crushed) | before | 225,882 | 49.6 % | 17.6 % | 9.3 % | 10.7 % | 1,090 |
-|  | filter harder | 188,420 | 40.3 % | 13.7 % | 7.2 % | 8.4 % | 906 |
-|  | **after** | 204,848 | 51.5 % | 16.6 % | 5.3 % | 6.9 % | 127 |
-| PHerc. 0175A z 8120 to 8280 (clean) | before | 368,786 | 73.6 % | 48.2 % | 5.2 % | 6.6 % | 241 |
-|  | filter harder | 315,120 | 60.7 % | 37.6 % | 4.4 % | 6.5 % | 557 |
-|  | **after** | 370,944 | 75.9 % | 48.9 % | 4.0 % | 5.7 % | 37 |
-| PHerc. 0343 z 10720 to 10880 (First Letters scroll) | before | 265,559 | 65.8 % | 33.0 % | 5.8 % | 6.9 % | 360 |
-|  | filter harder | 208,579 | 53.7 % | 25.9 % | 5.0 % | 6.8 % | 635 |
-|  | **after** | 280,128 | 72.1 % | 34.9 % | 4.6 % | 5.7 % | 36 |
+| Band | Setting | Surface nodes | Withheld points on a surface | Withheld tracks on exactly one surface | Covered tracks not on one surface | Jumps | Loose islets | Long chords |
+|---|---|---|---|---|---|---|---|---|
+| PHerc. 0483B z 9900 to 10060 (crushed, used for development) | before | 187,591 | 50.1 % | 18.6 % | 5.8 % | 11.1 % | 1,301 | 718 |
+|  | filter harder | 103,711 | 28.5 % | 9.4 % | 4.4 % | 9.2 % | 1,030 | - |
+|  | support filter only | 205,751 | 58.9 % | 22.1 % | 4.5 % | 10.1 % | 55 | 603 |
+|  | **after** | 203,802 | 57.4 % | 21.3 % | 4.0 % | 9.0 % | 116 | 92 |
+| PHerc. 0483B z 9400 to 9560 (crushed) | before | 225,882 | 49.6 % | 17.6 % | 9.3 % | 10.7 % | 1,090 | 473 |
+|  | filter harder | 188,420 | 40.3 % | 13.7 % | 7.2 % | 8.4 % | 906 | - |
+|  | support filter only | 204,848 | 51.5 % | 16.6 % | 5.3 % | 6.9 % | 127 | 339 |
+|  | **after** | 202,975 | 50.1 % | 16.0 % | 5.1 % | 6.1 % | 227 | 123 |
+| PHerc. 0175A z 8120 to 8280 (clean) | before | 368,786 | 73.6 % | 48.2 % | 5.2 % | 6.6 % | 241 | 910 |
+|  | filter harder | 315,120 | 60.7 % | 37.6 % | 4.4 % | 6.5 % | 557 | - |
+|  | support filter only | 370,944 | 75.9 % | 48.9 % | 4.0 % | 5.7 % | 37 | 1,171 |
+|  | **after** | 369,206 | 74.7 % | 48.1 % | 3.8 % | 5.3 % | 64 | 137 |
+| PHerc. 0343 z 10720 to 10880 (First Letters scroll) | before | 265,559 | 65.8 % | 33.0 % | 5.8 % | 6.9 % | 360 | 291 |
+|  | filter harder | 208,579 | 53.7 % | 25.9 % | 5.0 % | 6.8 % | 635 | - |
+|  | support filter only | 280,128 | 72.1 % | 34.9 % | 4.6 % | 5.7 % | 36 | 400 |
+|  | **after** | 278,485 | 71.0 % | 34.1 % | 4.4 % | 4.9 % | 68 | 65 |
 
 - **Withheld tracks**: `lattice-check --tol 6`, unchanged, on the one in ten tracks the solver never read
   (89,130 tracks in all). "Covered tracks not on one surface" is 1 - `one_given_covered`: lower is better.
 - **Jumps**: neighbouring rows of the mesh (20 slices apart, same column) that move more than 20 voxels sideways, about
   one sheet gap. This looks only at the mesh, not at the tracks. The limit was fixed before measuring.
 - **Loose islets**: connected patches of fewer than 10 nodes.
+- **Long chords**: neighbouring nodes of one row more than 100 voxels apart, the long straight strokes in the pictures.
 
 ### Same window on every scroll
 
@@ -82,13 +91,15 @@ the crushed scroll. On the clean PHerc. 0175A there is little to remove and the 
 ## Limits
 
 - On the crushed PHerc. 0483B z 9400 to 9560 band the setting is stricter, not better everywhere: fewer tracks lie on
-  exactly one surface than before (see the table). The loss is in tracks shorter than 100 voxels; longer ones gain.
+  exactly one surface than before (16.0 % against 17.6 %). Tracks longer than 1,000 voxels gain (20.9 % against 18.7 %).
+  On the clean PHerc. 0175A that share does not move (48.1 % against 48.2 %).
 - At an unchanged `--max-spread 5`, adding the filter lowers the share of tracks on exactly one surface on all four
   bands (by 1.0 to 3.1 points). Use it together with a relaxed `--max-spread`.
-- On the clean PHerc. 0175A, tracks longer than 1,000 voxels that are covered lie on one surface slightly less often
-  (75.0 % against 78.8 %, 608 tracks), although more of them do so in total (20.7 % against 18.9 %).
-- Relaxing `--max-spread` to 8 also lets in a few pieces that cut straight across sheets, for example at the lower left of
-  the PHerc. 0483B z 9980 picture. Jumps are still rarer than before overall. On this scroll `--max-spread 5` with the filter makes them rarer still.
+- Tracks longer than 1,000 voxels lie on one surface more often on all four bands, but of the covered ones a slightly
+  smaller part does on PHerc. 0175A (76.4 % against 78.8 %) and PHerc. 0343 (82.1 % against 84.1 %).
+- `--fill-max-step` is a trade: against the support filter alone it gives up about a point of coverage for fewer jumps
+  and chords, and it leaves more small islets. A few straight pieces remain. It acts directly on what the jump and
+  chord columns count, so for this option the withheld tracks are the fairer judge.
 - It removes unsupported pieces. It does not repair a well-supported sheet that took the wrong winding, and some jumps
   remain near the cores.
 - Tested on 160-slice bands with a constant axis, not on a 1,800-slice band. PHerc. 0483B z 9900 to 10060 was used while
@@ -97,7 +108,7 @@ the crushed scroll. On the clean PHerc. 0175A there is little to remove and the 
 
 ## Compatibility
 
-Both options are off by default, and then the exported surfaces are byte-identical to version `4394516`. `wind.npz` gains two
+All options are off by default, and then the exported surfaces are byte-identical to version `4394516`. `wind.npz` gains two
 arrays (`w_near`, `atom_cuts`) so that `--from-wind` gives the same surfaces as the full run. With a `wind.npz` from an
 older version the filter still works, prints a warning, and needs `--w-near 4` if the solve used it.
 

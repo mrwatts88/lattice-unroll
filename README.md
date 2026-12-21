@@ -157,8 +157,8 @@ empty) and `meta.json` (`format`, `type`, `scale`, `bbox`), the same layout as t
 meshes.
 
 On a crushed scroll add `--max-spread 5` to step 4 (see Limits). These are the settings of all results
-above. `--max-spread 8 --min-cc-points 500` also drops trace pieces without lattice support on their winding and
-keeps more surface: see [docs/min_cc.md](docs/min_cc.md). Every command prints its options with `--help`. `axis.json` uses the control-point layout of the
+above. `--max-spread 8 --min-cc-points 500 --fill-max-step 40` also drops trace pieces without lattice support on
+their winding and keeps more surface: see [docs/min_cc.md](docs/min_cc.md). Every command prints its options with `--help`. `axis.json` uses the control-point layout of the
 published umbilicus files, so a published axis can be used in place of step 3. The surfaces go unchanged
 into the published rendering chain (lasagna flatten, `vc_render_tifxyz`, the public ink models).
 
