@@ -149,6 +149,10 @@ right open: 89.7 % of the winding covered before, 87.8 % after.
 - `--fill-max-step` is a trade: against the support filter alone it gives up about a point of coverage for fewer jumps
   and chords, and it leaves more small islets. A few straight pieces remain. It acts directly on what the jump and
   chord columns count, so for this option the withheld tracks are the fairer judge.
+- It also adds some long chords of its own. On PHerc. 0483B z 9900 to 10060 they go from 718 to 92, but 65 of the 92 have no
+  close counterpart in the original. One is easy to see at z 9980: near x 5110, y 4198 a winding turns into a V and jumps
+  182 voxels across empty space. `--max-spread 8` keeps two badly placed cells there that `--max-spread 5` takes out, and
+  `--fill-max-step` does not see it, because it checks holes and these cells are neighbours.
 - It removes unsupported pieces. It does not repair a well-supported sheet that took the wrong winding, and some jumps
   remain near the cores.
 - The four bands of the first table use a constant axis. PHerc. 0483B z 9900 to 10060 was used while
