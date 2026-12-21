@@ -176,8 +176,107 @@ def tree_start(n, a, b, d, w):
     return lab, grp == main, ng
 
 
-def export(args, zyx, th, rho, wind, okp, sense, shift, t0):
+def find_crossings(zyx, atom, fam, use_near=False):
+    """Points of two traces of different families in the same voxel, and with use_near also near misses.
+
+    Near misses: an h point and a v point in the same slice, one step (2 voxels) apart. The two tracers do not
+    always walk the same voxel of a band that is 5 voxels thick. Returns ci, cj and the number of exact crossings,
+    which come first.
+    """
+    N = len(zyx)
+    key = (zyx[:, 0].astype(np.int64) << 42) | (zyx[:, 1].astype(np.int64) << 21) | zyx[:, 2].astype(np.int64)
+    o = np.argsort(key, kind="stable")
+    ks = key[o]
+    ci, cj = [], []
+    for lag in (1, 2):
+        same = ks[lag:] == ks[:-lag]
+        i, j = o[:-lag][same], o[lag:][same]
+        m = (fam[atom[i]] != fam[atom[j]]) & (atom[i] != atom[j])
+        ci.append(i[m]); cj.append(j[m])
+    ci, cj = np.concatenate(ci), np.concatenate(cj)
+    n_exact = len(ci)
+    if use_near:
+        hm = fam[atom] == 0
+        hidx, vidx = np.flatnonzero(hm), np.flatnonzero(~hm)
+        if len(hidx) > 0 and len(vidx) > 0:
+            ov = np.argsort(key[vidx], kind="stable")
+            kvs, vidx = key[vidx][ov], vidx[ov]
+            taken = np.zeros(N, bool)
+            taken[ci] = True; taken[cj] = True
+            hidx = hidx[~taken[hidx]]
+            if len(hidx) > 0:
+                ni_, nj_ = [], []
+                for dy, dx in ((0, 2), (0, -2), (2, 0), (-2, 0)):
+                    kq = key[hidx] + (dy << 21) + dx
+                    pos = np.minimum(np.searchsorted(kvs, kq), len(kvs) - 1)
+                    hit = kvs[pos] == kq
+                    ni_.append(hidx[hit]); nj_.append(vidx[pos[hit]])
+                ci = np.concatenate([ci] + ni_); cj = np.concatenate([cj] + nj_)
+    return ci, cj, n_exact
+
+
+def same_winding_cc_mask(atom, wind, okp, ci, cj, min_cc_points=0, min_cc_traces=0):
+    """Keep only points whose same-winding crossing-connected component meets minimum support.
+
+    Crossings (ci, cj) are restricted to edges where both endpoints have okp and the same final
+    integer winding. Contiguous (atom, wind) runs form nodes so stray fragments pulled onto a
+    winding solely by outward rays (without h x v lattice support on that winding) are dropped.
+    """
+    n_ok = int(okp.sum())
+    if n_ok == 0 or (min_cc_points <= 0 and min_cc_traces <= 0):
+        return okp.copy(), {"n_seg": 0, "n_cc": 0, "kept_frac": 1.0}
+    new_seg = np.empty(n_ok, dtype=bool)
+    new_seg[0] = True
+    a_ok = atom[okp]
+    new_seg[1:] = a_ok[1:] != a_ok[:-1]
+    del a_ok
+    w_ok = wind[okp]
+    new_seg[1:] |= w_ok[1:] != w_ok[:-1]
+    del w_ok
+    inv_seg = np.cumsum(new_seg, dtype=np.int32)
+    inv_seg -= 1
+    del new_seg
+    n_seg = int(inv_seg[-1]) + 1
+    pt_seg = np.full(len(okp), -1, dtype=np.int32)
+    pt_seg[okp] = inv_seg
+
+    me = okp[ci] & okp[cj] & (wind[ci] == wind[cj])
+    sa = pt_seg[ci[me]]
+    sb = pt_seg[cj[me]]
+    del pt_seg
+    diff = sa != sb
+    sa, sb = sa[diff], sb[diff]
+
+    g = sparse.coo_matrix((np.ones(len(sa), dtype=bool), (sa, sb)), shape=(n_seg, n_seg)).tocsr()
+    ng, grp_seg = csgraph.connected_components(g, directed=False)
+    seg_pts = np.bincount(inv_seg, minlength=n_seg)
+    cc_pts = np.bincount(grp_seg, weights=seg_pts, minlength=ng).astype(np.int64)
+    cc_segs = np.bincount(grp_seg, minlength=ng).astype(np.int64)
+
+    keep_cc = np.ones(ng, dtype=bool)
+    if min_cc_points > 0:
+        keep_cc &= cc_pts >= min_cc_points
+    if min_cc_traces > 0:
+        keep_cc &= cc_segs >= min_cc_traces
+
+    keep = np.zeros(len(okp), dtype=bool)
+    keep[okp] = keep_cc[grp_seg[inv_seg]]
+    return keep, {"n_seg": n_seg, "n_cc": int(ng), "kept_frac": float(keep[okp].mean())}
+
+
+def export(args, zyx, th, rho, wind, okp, sense, shift, t0, atom=None, ci=None, cj=None):
     if args.no_surfaces:
+        return
+    min_cc_pts = getattr(args, "min_cc_points", 0)
+    min_cc_tr = getattr(args, "min_cc_traces", 0)
+    if min_cc_pts > 0 or min_cc_tr > 0:
+        if atom is None or ci is None or cj is None:
+            raise ValueError("same-winding CC filter requires atom, ci, and cj")
+        okp, cc_st = same_winding_cc_mask(atom, wind, okp, ci, cj, min_cc_pts, min_cc_tr)
+        log(f"same-winding lattice CC filter: kept {cc_st['kept_frac']:.3f} of points across {cc_st['n_cc']} components "
+            f"(min_pts={min_cc_pts}, min_traces={min_cc_tr}); {time.time() - t0:.0f} s")
+    if not okp.any():
+        log(f"surfaces written: 0 (no points remain); {time.time() - t0:.0f} s")
         return
     lo, hi = int(wind[okp].min()), int(wind[okp].max())
     # surfaces: one per winding, rows along z, columns round the turn (in the direction of rising winding)
@@ -314,7 +413,7 @@ def main(argv=None):
     ap.add_argument("--pitch", type=float, default=0.0, help="radial distance per winding for the spiral start (0 = 1.25 times the median gap)")
     ap.add_argument("--split-rounds", type=int, default=0, help="rounds of: cut traces where their crossings show a step to another sheet, solve again")
     ap.add_argument("--w-cross", type=float, default=4.0)
-    ap.add_argument("--w-near", type=float, default=0.0, help="weight of a near miss between an h and a v trace (0 = not used)")
+    ap.add_argument("--w-near", type=float, default=None, help="weight of a near miss between an h and a v trace (default: 0.0; with --from-wind, defaults to saved w_near in wind.npz)")
     ap.add_argument("--w-next", type=float, default=1.0)
     ap.add_argument("--w-order", type=float, default=1.0)
     ap.add_argument("--gap1", type=float, default=26.0)
@@ -326,6 +425,8 @@ def main(argv=None):
     ap.add_argument("--fill", type=int, default=2, help="close holes up to this many nodes in the output surfaces")
     ap.add_argument("--max-spread", type=float, default=0.0, help="take out cells whose points lie more than this many voxels (rms) off a flat piece fitted through them (0 = keep all)")
     ap.add_argument("--min-cell-points", type=int, default=4, help="with --max-spread: cells with fewer points are taken out")
+    ap.add_argument("--min-cc-points", type=int, default=0, help="drop same-winding crossing-connected components with fewer points before export (0 = disabled; 500 is the tested value)")
+    ap.add_argument("--min-cc-traces", type=int, default=0, help="drop same-winding crossing-connected components with fewer trace segments before export (0 = disabled; 2 = require >=1 same-winding crossing)")
     ap.add_argument("--meta-from", help="a tifxyz folder whose meta.json is copied to the output surfaces")
     ap.add_argument("--from-wind", help="wind.npz of a finished run on the same band and cache: skip the solve, only write surfaces")
     ap.add_argument("--only", type=int, nargs="+", help="write only these surface numbers")
@@ -360,41 +461,37 @@ def main(argv=None):
         wind = wd["wind"].astype(np.int64)
         okp = wind > -30000
         wind = np.where(okp, wind, -10 ** 6)
+        ci = cj = None
+        if args.min_cc_points > 0 or args.min_cc_traces > 0:
+            if "atom_cuts" in wd.files:
+                cuts = wd["atom_cuts"].astype(np.int64)
+                if len(cuts) > 0:
+                    flag = np.zeros(N, bool)
+                    flag[first] = True
+                    flag[cuts] = True
+                    first_new = np.flatnonzero(flag)
+                    fam = fam[atom[first_new]]
+                    atom = (np.cumsum(flag) - 1).astype(np.int32)
+            else:
+                log("warning: wind.npz lacks post-split atom_cuts metadata; --min-cc-* is using pre-split traces")
+            if args.w_near is not None:
+                use_near = args.w_near > 0
+            elif "w_near" in wd.files:
+                use_near = float(wd["w_near"]) > 0
+            else:
+                use_near = False
+                log("warning: --from-wind with --min-cc-* and legacy wind.npz excludes near misses; pass --w-near 4 if the solve used near misses")
+            ci, cj, _ = find_crossings(zyx, atom, fam, use_near=use_near)
         inner_axis(args, zyx, th, wind, okp)
-        export(args, zyx, th, rho, wind, okp, int(wd["sense"]), int(wd["shift"]), t0)
+        export(args, zyx, th, rho, wind, okp, int(wd["sense"]), int(wd["shift"]), t0, atom=atom, ci=ci, cj=cj)
         return
 
+    if args.w_near is None:
+        args.w_near = 0.0
+
     # crossings: points of two traces of different families in the same voxel
-    key = (zyx[:, 0].astype(np.int64) << 42) | (zyx[:, 1].astype(np.int64) << 21) | zyx[:, 2].astype(np.int64)
-    o = np.argsort(key, kind="stable")
-    ks = key[o]
-    ci, cj = [], []
-    for lag in (1, 2):
-        same = ks[lag:] == ks[:-lag]
-        i, j = o[:-lag][same], o[lag:][same]
-        m = (fam[atom[i]] != fam[atom[j]]) & (atom[i] != atom[j])
-        ci.append(i[m]); cj.append(j[m])
-    ci, cj = np.concatenate(ci), np.concatenate(cj)
-    n_exact = len(ci)
-    if args.w_near > 0:
-        # near misses: an h point and a v point in the same slice, one step (2 voxels) apart. The two tracers do not
-        # always walk the same voxel of a band that is 5 voxels thick.
-        hm = fam[atom] == 0
-        hidx, vidx = np.flatnonzero(hm), np.flatnonzero(~hm)
-        ov = np.argsort(key[vidx], kind="stable")
-        kvs, vidx = key[vidx][ov], vidx[ov]
-        taken = np.zeros(N, bool)
-        taken[ci] = True; taken[cj] = True
-        hidx = hidx[~taken[hidx]]
-        ni_, nj_ = [], []
-        for dy, dx in ((0, 2), (0, -2), (2, 0), (-2, 0)):
-            kq = key[hidx] + (dy << 21) + dx
-            pos = np.minimum(np.searchsorted(kvs, kq), len(kvs) - 1)
-            hit = kvs[pos] == kq
-            ni_.append(hidx[hit]); nj_.append(vidx[pos[hit]])
-        ci = np.concatenate([ci] + ni_); cj = np.concatenate([cj] + nj_)
+    ci, cj, n_exact = find_crossings(zyx, atom, fam, use_near=args.w_near > 0)
     w_cr = np.where(np.arange(len(ci)) < n_exact, args.w_cross, args.w_near)
-    del key, o, ks
     log(f"crossings: {n_exact / 1e6:.2f} M shared voxels between traces of different families, {(len(ci) - n_exact) / 1e6:.2f} M near misses; {time.time() - t0:.0f} s")
 
     # outward neighbours of h traces, slice by slice, on a raster of the slice
@@ -452,6 +549,7 @@ def main(argv=None):
     seam_c, seam_n = seam(ci, cj), seam(ni, nj)
     w_n = np.where(ngap <= args.gap1, 1.0, 0.25) * args.w_next
     warm = None
+    all_cuts = []
     for rnd in range(args.split_rounds + 1):
         # votes between trace pieces
         a_c, b_c = atom[ci].astype(np.int64), atom[cj].astype(np.int64)
@@ -527,6 +625,8 @@ def main(argv=None):
         cut[1:] &= (ev_a[1:] == ev_a[:-1]) & (rlen[run[1:]] >= 3) & (rlen[run[:-1]] >= 3)
         kcut = np.flatnonzero(cut)
         cut_at = (ev_p[kcut - 1] + ev_p[kcut] + 1) // 2
+        if len(cut_at) > 0:
+            all_cuts.append(cut_at.astype(np.int64))
         flag = np.zeros(N, bool)
         flag[first] = True
         flag[cut_at] = True
@@ -551,10 +651,11 @@ def main(argv=None):
     log(f"windings {lo} to {hi}: {hi - lo + 1}; points with a number {float(okp.mean()):.3f}; windings holding 1000+ points: {int((cnt >= 1000).sum())}; {time.time() - t0:.0f} s")
     shift = 10 - lo
     np.savez(os.path.join(args.out_dir, "numbers.npz"), track=track_of_atom, number=np.where(xa > -10 ** 6, xa + shift, -1), sense=sense, shift=shift)
-    np.savez(os.path.join(args.out_dir, "wind.npz"), wind=np.where(okp, wind, -30000).astype(np.int16), sense=sense, shift=shift)
+    atom_cuts = np.unique(np.concatenate(all_cuts)).astype(np.int64) if all_cuts else np.empty(0, np.int64)
+    np.savez(os.path.join(args.out_dir, "wind.npz"), wind=np.where(okp, wind, -30000).astype(np.int16), sense=sense, shift=shift, w_near=np.float32(args.w_near), atom_cuts=atom_cuts)
 
     inner_axis(args, zyx, th, wind, okp)
-    export(args, zyx, th, rho, wind, okp, sense, shift, t0)
+    export(args, zyx, th, rho, wind, okp, sense, shift, t0, atom=atom, ci=ci, cj=cj)
 
 
 if __name__ == "__main__":
