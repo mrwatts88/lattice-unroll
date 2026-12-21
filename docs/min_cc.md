@@ -16,7 +16,8 @@ uv run lattice-unroll stores/PHerc0483B axis.json 9400 9560 out2 --from-wind out
 
 **In short:** on nine bands of three scrolls, covered withheld tracks that are not on one surface fall by 24 to 46 % against
 `--max-spread 5`, at about the same surface coverage or a little more. Filtering harder with `--max-spread 3` lowers that error less
-and loses surface. Letters already published are neither gained nor lost.
+and loses surface. A check on the 18 published letters, with its rule set beforehand,
+was not met: 13 lie within 3 voxels of a surface before and 11 after, a difference as small as the noise of the output grid.
 
 ## The problem
 
