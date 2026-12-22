@@ -137,6 +137,14 @@ def turns_of(th, atom, first):
     return np.rint((thu - th) / TWO_PI).astype(np.int16)
 
 
+def full_turns(th, turn, i, j):
+    """how many whole turns point j of a trace lies on from point i of the same trace: +1 with the angle rising, -1 with
+    it falling. 0 when the trace only stepped over the seam of the angle, where +pi and -pi are the same direction: the
+    turn count changes there although the trace went nowhere"""
+    d = (th[j].astype(np.float64) - th[i]) / TWO_PI + turn[j] - turn[i]
+    return np.rint(d).astype(np.int64)
+
+
 def tree_start(n, a, b, d, w):
     """whole numbers along the spanning tree of the best-supported relations; nodes outside the largest group get no number"""
     lo, hi = np.minimum(a, b).astype(np.int64), np.maximum(a, b).astype(np.int64)
@@ -432,7 +440,7 @@ def main(argv=None):
         k = hit.argmax(1)
         s_, q_, g_ = src[has], q[has, k[has]], rr[k[has]]
         selfhit = atom[q_] == atom[s_]
-        dt = turn[q_[selfhit]].astype(np.int64) - turn[s_[selfhit]]
+        dt = full_turns(th, turn, s_[selfhit], q_[selfhit])
         self_up += int((dt == 1).sum()); self_dn += int((dt == -1).sum())
         ni.append(s_[~selfhit]); nj.append(q_[~selfhit]); ngap.append(g_[~selfhit])
     ni, nj, ngap = np.concatenate(ni), np.concatenate(nj), np.concatenate(ngap)
@@ -441,7 +449,8 @@ def main(argv=None):
     sense = args.sense
     if sense == 0:
         if max(self_up, self_dn) < 20 or min(self_up, self_dn) > 0.2 * max(self_up, self_dn):
-            raise SystemExit("cannot read the winding sense from the traces: pass --sense +1 or -1")
+            raise SystemExit(f"cannot read the winding sense: too few traces go all the way round the axis and agree ({self_up} hits with the angle rising, {self_dn} falling). "
+                             "Pass --sense +1 or -1 (+1: windings go outward with rising atan2(y, x))")
         sense = 1 if self_up > self_dn else -1
     log(f"winding sense {sense:+d}")
 
