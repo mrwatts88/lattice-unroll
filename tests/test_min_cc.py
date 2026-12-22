@@ -100,6 +100,64 @@ def test_fill_does_not_bridge_two_sheets():
     out = lattice.fill_rows(row, 2, 40.0)[0]
     assert np.allclose(out[2], [40, 0, 0]) and np.isnan(out[4]).all()        # same sheet: closed, another sheet: left open
     assert np.isfinite(lattice.fill_rows(row, 2)).all()                      # no limit: as before
+    wide = np.array([[0, 0, 0], [np.nan] * 3, [np.nan] * 3, [105, 0, 0]], float)[None]
+    assert np.allclose(lattice.fill_rows(wide, 2, 40.0)[0, :, 0], [0, 35, 70, 105])      # the limit is per node, not per hole
+    assert np.isnan(lattice.fill_rows(wide, 2, 30.0)[0, 1:3]).all()
+
+
+def test_a_refused_hole_is_not_filled_along_the_column():
+    X = np.full((3, 3, 3), np.nan)
+    X[:, 0] = [[0, 0, 0], [0, 0, 20], [0, 0, 40]]
+    X[0, 1], X[2, 1], X[1, 2] = [20, 0, 0], [20, 0, 40], [140, 0, 20]
+    assert np.isnan(lattice.fill_holes(X, 2, 40.0)[1, 1]).all()              # else a step of 120 voxels in row 1
+    X[1, 2] = np.nan
+    assert np.allclose(lattice.fill_holes(X, 2, 40.0)[1, 1], [20, 0, 20])    # no refusal along the row: closed by the column
+
+
+def test_a_trace_is_kept_on_both_sides_of_the_seam():
+    # trace 0 crosses the seam of the angle after 6 points; only its first part is in a component of 6 + 6 points
+    atom, wind = np.repeat([0, 1, 2], [9, 6, 3]).astype(np.int32), np.repeat([0, 1, 0, 1], [6, 3, 6, 3])
+    keep = lattice.same_winding_cc_mask(atom, wind, np.ones(18, bool), np.array([1]), np.array([10]), min_cc_points=12)[0]
+    assert np.array_equal(keep, atom < 2)                                    # trace 2 has no support and goes
+
+
+def near_scroll():
+    """h traces in slices that the v traces pass 2 voxels beside, so all crossings are near misses"""
+    zyx, atom, fam, wind = scroll(strays=False)
+    zyx = zyx.copy()
+    zyx[:, 1:] = np.rint(zyx[:, 1:] / 4) * 4
+    zyx[fam[atom] == 1, 2] += 2
+    return zyx, atom, fam, wind
+
+
+def test_saved_near_misses_count_as_support():
+    data = near_scroll()
+    with tempfile.TemporaryDirectory() as tmp:
+        used = run(tmp, "used", data, "--min-cc-points", "500", **NEW)
+        unused = run(tmp, "unused", data, "--min-cc-points", "500", w_near=np.float32(0), atom_cuts=np.empty(0, np.int64))
+    n = lambda S: sum(int((s[..., 0] > 0).sum()) for s in S.values())
+    assert n(used) > 1.2 * n(unused)
+
+
+def test_a_solve_and_its_replay_give_the_same_surfaces():
+    zyx, atom, fam, wind = scroll()
+    # one long h trace steps from the third sheet to the fourth partway, so that --split-rounds has something to cut
+    t = np.linspace(-2.5, 2.5, 700)
+    r = np.where(t < 0, 140, 160)
+    step = np.stack([np.full(700, 84.0), np.rint(CY + r * np.sin(t)), np.rint(CX + r * np.cos(t))], 1).astype(np.int32)
+    zyx, atom, fam = np.concatenate([zyx, step]), np.r_[atom, np.full(700, len(fam), np.int32)], np.r_[fam, np.int8(0)]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        np.savez(tmp / "band.npz", zyx=zyx, atom=atom, fam=fam, track=np.arange(len(fam)))
+        (tmp / "axis.json").write_text(json.dumps({"control_points": [{"z": z, "x": CX, "y": CY} for z in (0, 160)]}))
+        cmd = lambda out: ["unused", str(tmp / "axis.json"), "0", "160", str(tmp / out), "--cache", str(tmp / "band.npz"), *BASE, "--min-cc-points", "500"]
+        lattice.main(cmd("solve") + ["--sense", "1", "--w-cross", "8", "--w-near", "4", "--split-rounds", "2"])
+        with np.load(tmp / "solve" / "wind.npz") as f:
+            saved = dict(f)
+        lattice.main(cmd("replay") + ["--from-wind", str(tmp / "solve" / "wind.npz")])
+        files = sorted(p.relative_to(tmp / "solve") for p in (tmp / "solve").glob("s*/*"))
+        assert float(saved["w_near"]) == 4 and len(saved["atom_cuts"]) > 0 and len(files) >= 12
+        assert all((tmp / "solve" / f).read_bytes() == (tmp / "replay" / f).read_bytes() for f in files)
 
 
 if __name__ == "__main__":

@@ -111,11 +111,12 @@ def load_band(store, z0, z1, hold_mod, hold_rem, min_points, cache):
     return zyx, atom, f3, track_of_atom
 
 
-def fill_rows(X, max_gap, max_step=0.0):
+def fill_rows(X, max_gap, max_step=0.0, shut=None):
     """close nan gaps of at most max_gap nodes along each row by linear interpolation (all 3 coordinates)
 
     With max_step > 0 a gap stays open when bridging it needs more than max_step voxels per node: its two ends then
-    lie on different sheets, and the straight piece between them would cut across everything in between."""
+    are likely on different sheets. `shut` (one flag per node) collects the nodes of such gaps, and nodes already flagged
+    are not filled."""
     out = X.copy()
     ok = np.isfinite(X[..., 0])
     for r in range(X.shape[0]):
@@ -124,10 +125,25 @@ def fill_rows(X, max_gap, max_step=0.0):
             continue
         for gi in np.nonzero(np.diff(v) > 1)[0]:
             a, b = v[gi], v[gi + 1]
-            if b - a - 1 <= max_gap and (max_step <= 0 or np.linalg.norm(X[r, b] - X[r, a]) <= max_step * (b - a)):
-                f = (np.arange(a + 1, b) - a) / (b - a)
-                out[r, a + 1:b] = X[r, a][None] * (1 - f)[:, None] + X[r, b][None] * f[:, None]
+            if b - a - 1 > max_gap:
+                continue
+            if max_step > 0 and np.linalg.norm(X[r, b] - X[r, a]) > max_step * (b - a):
+                if shut is not None:
+                    shut[r, a + 1:b] = True
+                continue
+            k = np.arange(a + 1, b)
+            if shut is not None:
+                k = k[~shut[r, k]]
+            f = (k - a) / (b - a)
+            out[r, k] = X[r, a][None] * (1 - f)[:, None] + X[r, b][None] * f[:, None]
     return out
+
+
+def fill_holes(X, max_gap, max_step=0.0):
+    """fill_rows along the rows, then along the columns; a hole refused along the row is not filled along the column"""
+    shut = np.zeros(X.shape[:2], bool)
+    X = fill_rows(X, max_gap, max_step, shut)
+    return np.swapaxes(fill_rows(np.swapaxes(X, 0, 1), max_gap, max_step, shut.T), 0, 1)
 
 
 def turns_of(th, atom, first):
@@ -222,8 +238,9 @@ def same_winding_cc_mask(atom, wind, okp, ci, cj, min_cc_points=0, min_cc_traces
     """Keep only points whose same-winding crossing-connected component meets minimum support.
 
     Crossings (ci, cj) are restricted to edges where both endpoints have okp and the same final
-    integer winding. Contiguous (atom, wind) runs form nodes so stray fragments pulled onto a
-    winding solely by outward rays (without h x v lattice support on that winding) are dropped.
+    integer winding. Contiguous (atom, wind) runs form nodes, so small fragments pulled onto a
+    winding by outward rays are dropped. With min_cc_points alone a trace of that many points
+    stays even if nothing crosses it; min_cc_traces=2 asks for a crossing.
     """
     n_ok = int(okp.sum())
     if n_ok == 0 or (min_cc_points <= 0 and min_cc_traces <= 0):
@@ -236,6 +253,7 @@ def same_winding_cc_mask(atom, wind, okp, ci, cj, min_cc_points=0, min_cc_traces
     w_ok = wind[okp]
     new_seg[1:] |= w_ok[1:] != w_ok[:-1]
     del w_ok
+    seg_atom = atom[okp][new_seg]
     inv_seg = np.cumsum(new_seg, dtype=np.int32)
     inv_seg -= 1
     del new_seg
@@ -262,8 +280,14 @@ def same_winding_cc_mask(atom, wind, okp, ci, cj, min_cc_points=0, min_cc_traces
     if min_cc_traces > 0:
         keep_cc &= cc_segs >= min_cc_traces
 
+    # a trace has one number: its runs differ only where the angle wraps, so support on one side holds on the other
+    keep_seg = keep_cc[grp_seg]
+    keep_atom = np.zeros(int(seg_atom.max()) + 1, dtype=bool)
+    keep_atom[seg_atom[keep_seg]] = True
+    keep_seg = keep_atom[seg_atom]
+
     keep = np.zeros(len(okp), dtype=bool)
-    keep[okp] = keep_cc[grp_seg[inv_seg]]
+    keep[okp] = keep_seg[inv_seg]
     return keep, {"n_seg": n_seg, "n_cc": int(ng), "kept_frac": float(keep[okp].mean())}
 
 
@@ -279,7 +303,9 @@ def export(args, zyx, th, rho, wind, okp, sense, shift, t0, atom=None, ci=None, 
         log(f"same-winding lattice CC filter: kept {cc_st['kept_frac']:.3f} of points across {cc_st['n_cc']} components "
             f"(min_pts={min_cc_pts}, min_traces={min_cc_tr}); {time.time() - t0:.0f} s")
     if not okp.any():
-        log(f"surfaces written: 0 (no points remain); {time.time() - t0:.0f} s")
+        with open(os.path.join(args.out_dir, "export_report.tsv"), "w") as fh:
+            fh.write("sheet\tnodes\tcover\tcolumns\n")
+        log(f"surfaces written: 0 (no points remain; surfaces of an earlier run in {args.out_dir} are not touched); {time.time() - t0:.0f} s")
         return
     lo, hi = int(wind[okp].min()), int(wind[okp].max())
     # surfaces: one per winding, rows along z, columns round the turn (in the direction of rising winding)
@@ -337,8 +363,7 @@ def export(args, zyx, th, rho, wind, okp, sense, shift, t0, atom=None, ci=None, 
         if np.isfinite(Y[..., 0]).mean() < args.min_cover:
             continue
         if args.fill > 0:
-            Y = fill_rows(Y, args.fill, args.fill_max_step)
-            Y = np.swapaxes(fill_rows(np.swapaxes(Y, 0, 1), args.fill, args.fill_max_step), 0, 1)
+            Y = fill_holes(Y, args.fill, args.fill_max_step)
         v = np.isfinite(Y[..., 0])
         if args.only and (wn + shift) not in args.only:
             continue
