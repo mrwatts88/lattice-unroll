@@ -137,9 +137,11 @@ uv run lattice-fetch PHerc0343 stores
 # 2. Find a point inside the innermost loop. Its last line is X Y Z (here 5306 4224 10132).
 uv run lattice-centre stores/PHerc0343 10000 10400
 
-# 3. Carry the axis from that point along the band. Prints the winding sense it reads.
+# 3. Carry the axis from that point along the band. The winding sense is +1 when the windings go outward with
+#    rising atan2(y, x). Leave --sense out and it is read from traces that go all the way round the axis. In
+#    this band no trace does, so it has to be given.
 uv run lattice-march stores/PHerc0343 axis.json 10000 10400 march --start 5306 4224 10132 \
-    --w-cross 8 --w-near 4 --split-rounds 2
+    --sense 1 --w-cross 8 --w-near 4 --split-rounds 2
 
 # 4. Solve the band and write one surface per winding to out/s<number>/ (tifxyz).
 uv run lattice-unroll stores/PHerc0343 axis.json 10000 10400 out --sense 1 \
